@@ -5,10 +5,18 @@
     "masmtasm.dosboxX.lang": "en",
     "files.encoding": "cp437",
 
-    // Desliga o autocomplete da extensao (mantem cores e build/run)
-    "masmtasm.language.programmaticFeatures": false,
+    // .asm deste projeto e sempre x86 (MASM/TASM), nunca MIPS ou Amiga
+    "files.associations": {
+        "*.asm": "assembly",
+        "*.ASM": "assembly"
+    },
+
+    // Liga os recursos da extensao (inclui o formatador Shift+Alt+F).
+    // O autocomplete continua desligado pelas opcoes do bloco [assembly] abaixo.
+    "masmtasm.language.programmaticFeatures": true,
 
     "[assembly]": {
+        "editor.defaultFormatter": "xsro.masm-tasm",
         "editor.quickSuggestions": { "other": "off", "comments": "off", "strings": "off" },
         "editor.suggestOnTriggerCharacters": false,
         "editor.wordBasedSuggestions": "off",
