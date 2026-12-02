@@ -12,6 +12,7 @@ ALT_ROCHA    equ 10
 ALT_CHAO        equ 7
 Y_CHAO          equ 193                    ; primeira linha do chao amarelo
 Y_JIPE          equ Y_CHAO - ALT_JIPE      ; 170: jipe apoiado no chao
+MARGEM_JIPE equ 6
 X_INICIAL_JIPE  equ 0
 PASSO_JIPE      equ 4                      ; px por tecla (mais rapido que as naves)
 LIMITE_JIPE     equ LARGURA/2 - LARG_JIPE  ; nao passa da metade da tela
@@ -37,6 +38,16 @@ TIPO_ROCHA      equ 1
 ROCHA_MIN   equ 65
 ROCHA_EXTRA equ 20
 
+; NAVES
+MAX_NAVES   equ 3
+VEL_NAVE    equ 2      ; menor que PASSO_JIPE
+TIPO_NAVE   equ 2
+TIPOS_NAVE  equ 3
+NAVE_Y_MIN  equ 15
+NAVE_Y_QTD  equ 72     ; sorteia 0 a 71: y de 15 a 86
+NAVE_X_MIN  equ LARGURA/2
+NAVE_X_QTD  equ 20     ; sorteia 0 a 19
+NAVE_VAGA   equ 63     ; distancia entre as vagas
 
 ; STATUS
 TEMPO_JOGO     equ 90              ; segundos de partida
@@ -876,6 +887,10 @@ TECLA_ENTER equ 1Ch
     prox_cratera dw DIST_MIN             ; distancia sorteada ate a proxima cratera
     ponto_rocha  dw 75                   ; em que distancia sai a rocha
     rocha_feita  db 0
+
+    naves     dw MAX_NAVES*8 dup(0)
+    tab_nave  dw offset nave1, offset nave2, offset nave3
+    vel_atual dw 0
 .code
 
 inicio:
@@ -1037,16 +1052,11 @@ colunas_iniciais:
 
     mov    bx, offset obstaculos
     mov    cx, MAX_OBST
-zera_ficha:
-    mov    word ptr [bx+10], 0
-    add    bx, TAM_OBST
-    dec    cx
-    jnz    zera_ficha
+    call   LIMPAR_OBSTACULOS
 
-    mov    dist, 0
-    mov    rocha_feita, 0
-    mov    prox_cratera, DIST_MIN
-    mov    ponto_rocha, ROCHA_MIN
+    mov    bx, offset naves
+    mov    cx, MAX_NAVES
+    call   LIMPAR_OBSTACULOS
 
     call   DESENHAR_STATUS
 
@@ -1055,6 +1065,17 @@ laco_jogo:
     call   ROLAR_RELEVO
 
     call   GERAR_OBSTACULOS
+
+    mov    vel_atual, VEL_CHAO
+    mov    bx, offset obstaculos
+    mov    cx, MAX_OBST
+    call   MOVER_OBSTACULOS
+
+    call   GERAR_NAVES
+
+    mov    vel_atual, VEL_NAVE
+    mov    bx, offset naves
+    mov    cx, MAX_NAVES
     call   MOVER_OBSTACULOS
 
     mov    bx, offset jipe_jogo
@@ -1064,7 +1085,7 @@ apagou:
     call   ATUALIZAR_PULO
 
 ler_teclas:
-    mov    ah, 01h                  ; tem teclaa
+    mov    ah, 01h                  ; tem tecla
     int    16h
     jz     jogo_desenha
     mov    ah, 00h                  ; le a tecla
@@ -1100,6 +1121,7 @@ jogo_cima:
 
 ; 4) desenha o jipe na posicao nova
 jogo_desenha:
+    call   TESTAR_OBSTACULOS
     mov    bx, offset jipe_jogo
     call   DESENHAR_OBJETO
 
@@ -1180,6 +1202,153 @@ encerra:
     mov    ah, 4Ch
     mov    al, 0
     int    21h
+
+    GERAR_NAVES proc
+        mov  bx, offset naves
+        mov  cx, MAX_NAVES
+
+gn_procura:
+        cmp  word ptr [bx+10], 0
+        jne  gn_fim
+        add  bx, TAM_OBST
+        dec  cx
+        jnz  gn_procura
+
+        mov  bp, TIPOS_NAVE
+        call SORTEAR
+        mov  si, dx
+        shl  si, 1
+        mov  si, [tab_nave+si]
+
+        mov  bp, MAX_NAVES
+        call SORTEAR
+        mov  cx, dx
+        inc  cx 
+
+        mov  bx, offset naves
+        mov  di, NAVE_X_MIN
+
+gn_cria:
+        mov  bp, NAVE_X_QTD
+        call SORTEAR
+        add  dx, di
+        mov  [bx], dx  
+
+        mov  bp, NAVE_Y_QTD
+        call SORTEAR
+        add  dx, NAVE_Y_MIN
+        mov  ax, LARGURA
+        mul  dx
+        mov  [bx+2], ax
+
+        mov  word ptr [bx+4], LARG_NAVE
+        mov  word ptr [bx+6], ALT_NAVE
+        mov  [bx+8], si
+        mov  word ptr [bx+10], 1
+        mov  word ptr [bx+12], TIPO_NAVE
+
+        add  di, NAVE_VAGA
+        add  bx, TAM_OBST
+        dec  cx
+        jnz  gn_cria
+
+gn_fim:
+        ret  
+    GERAR_NAVES endp
+
+    SORTEAR proc
+        call RANDOM
+        xor  dx, dx
+        div  bp
+        ret  
+    SORTEAR endp
+
+    PERDER_VIDA proc
+        dec  vidas
+
+        mov  bx, offset obstaculos
+        mov  cx, MAX_OBST
+        call LIMPAR_OBSTACULOS
+
+        mov  word ptr [jipe_jogo], X_INICIAL_JIPE
+        mov  word ptr [jipe_jogo+2], Y_JIPE*LARGURA
+        mov  pulo_fase, 0 
+
+        call DESENHAR_STATUS
+
+        ret  
+    PERDER_VIDA endp
+
+    LIMPAR_OBSTACULOS proc
+limpar_ficha:
+        push cx
+        cmp  word ptr [bx+10], 0
+        je   limpar_proxima
+        call APAGAR_OBJETO
+        mov  word ptr [bx+10], 0
+
+limpar_proxima:
+        pop  cx
+        add  bx, TAM_OBST
+        dec  cx
+        jnz  limpar_ficha
+
+        mov  dist, 0
+        mov  rocha_feita, 0
+        mov  prox_cratera, DIST_MIN
+        mov  ponto_rocha, ROCHA_MIN
+
+        ret  
+    LIMPAR_OBSTACULOS endp
+
+    TESTAR_OBSTACULOS proc
+        mov  bx, offset obstaculos
+        mov  cx, MAX_OBST
+
+testar_ficha:
+        push cx
+        cmp  word ptr [bx+10], 0
+        je   testar_proxima
+
+        mov  si, [jipe_jogo]
+        add  si, MARGEM_JIPE
+        mov  dx, [jipe_jogo]
+        add  dx, LARG_JIPE - MARGEM_JIPE
+
+        mov  ax, word ptr [bx] 
+        add  ax, word ptr [bx+4] 
+        cmp  ax, si
+        jbe  testar_passou
+
+        cmp  word ptr [bx], dx
+        jae  testar_proxima
+
+        cmp  pulo_fase, 0
+        jne  testar_proxima
+
+        call PERDER_VIDA
+        pop  cx
+        ret  
+
+testar_passou:
+        cmp  word ptr [bx+14], 0
+        jne  testar_proxima
+
+        mov  word ptr [bx+14], 1
+        add  score, PONTOS_OBST
+
+        push bx
+        call DESENHAR_STATUS
+        pop  bx
+
+testar_proxima:
+        pop  cx
+        add  bx, TAM_OBST
+        dec  cx
+        jnz  testar_ficha
+
+        ret  
+    TESTAR_OBSTACULOS endp
 
     GERAR_OBSTACULOS proc
         add  dist, VEL_CHAO
@@ -1282,8 +1451,6 @@ criar_rocha:
     CRIAR_OBSTACULO endp
 
     MOVER_OBSTACULOS proc
-        mov  bx, offset obstaculos
-        mov  cx, MAX_OBST
 mover_ficha:
         push  cx                              
 
@@ -1298,13 +1465,15 @@ mover_apaga_cratera:
         call  APAGAR_OBJETO
 
 mover_borda:
-        cmp  word ptr [bx], VEL_CHAO
+        mov  ax, vel_atual
+        cmp  word ptr [bx], ax
         ja   mover_anda
         mov  word ptr [bx+10], 0
         jmp  mover_proxima
 
 mover_anda:
-        sub  word ptr [bx], VEL_CHAO
+        mov  ax, vel_atual
+        sub  word ptr [bx], ax
         call  DESENHAR_OBJETO
 
 mover_proxima:
