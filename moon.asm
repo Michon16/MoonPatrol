@@ -40,14 +40,35 @@ ROCHA_EXTRA equ 20
 
 ; NAVES
 MAX_NAVES   equ 3
-VEL_NAVE    equ 2      ; menor que PASSO_JIPE
+VEL_NAVE    equ 1      ; menor que PASSO_JIPE
 TIPO_NAVE   equ 2
 TIPOS_NAVE  equ 3
 NAVE_Y_MIN  equ 15
-NAVE_Y_QTD  equ 72     ; sorteia 0 a 71: y de 15 a 86
+NAVE_Y_QTD  equ 68     ; sorteia 0 a 67: y de 15 a 86
 NAVE_X_MIN  equ LARGURA/2
 NAVE_X_QTD  equ 20     ; sorteia 0 a 19
 NAVE_VAGA   equ 63     ; distancia entre as vagas
+PONTOS_NAVE equ 100
+
+; TIROS
+TECLA_ESPACO equ 39h
+MAX_TIROS    equ 4
+LARG_TIRO    equ 2
+ALT_TIRO     equ 4
+VEL_TIRO     equ 8     ; px por frame
+TIRO_X       equ 7     ; coluna do canhao dentro do jipe
+LINHA_TOPO   equ 15
+
+; TIROS NAVES
+MAX_TIROS_N  equ 3
+VEL_TIRO_N   equ 4     ; px por frame
+CHANCE_TIRO  equ 40    ; cada nave: 1 chance em 40 por frame
+
+LARG_TIRO_F  equ 4
+ALT_TIRO_F   equ 2
+VEL_TIRO_F   equ 5
+ALCANCE_F    equ 100    ; anda 50 px e some
+TIRO_F_Y     equ 4     ; linha do canhao da frente no jipe
 
 ; STATUS
 TEMPO_JOGO     equ 90              ; segundos de partida
@@ -887,10 +908,20 @@ TECLA_ENTER equ 1Ch
     prox_cratera dw DIST_MIN             ; distancia sorteada ate a proxima cratera
     ponto_rocha  dw 75                   ; em que distancia sai a rocha
     rocha_feita  db 0
+    rocha_ferida dw 0
 
     naves     dw MAX_NAVES*8 dup(0)
     tab_nave  dw offset nave1, offset nave2, offset nave3
     vel_atual dw 0
+
+    tiro_cima db LARG_TIRO*ALT_TIRO dup(Y)
+    tiros     dw MAX_TIROS*8 dup(0)
+
+    tiro_frente db LARG_TIRO_F*ALT_TIRO_F dup(R)
+    tiros_f     dw MAX_TIROS*8 dup(0)
+
+    tiro_nave db LARG_TIRO*ALT_TIRO dup(W)
+    tiros_n   dw MAX_TIROS_N*8 dup(0)
 .code
 
 inicio:
@@ -1058,6 +1089,19 @@ colunas_iniciais:
     mov    cx, MAX_NAVES
     call   LIMPAR_OBSTACULOS
 
+    mov    bx, offset tiros
+    mov    cx, MAX_TIROS
+    call   LIMPAR_OBSTACULOS
+
+    mov    rocha_ferida, 0
+    mov    bx, offset tiros_f
+    mov    cx, MAX_TIROS
+    call   LIMPAR_OBSTACULOS
+
+    mov    bx, offset tiros_n
+    mov    cx, MAX_TIROS_N
+    call   LIMPAR_OBSTACULOS
+
     call   DESENHAR_STATUS
 
 laco_jogo:
@@ -1078,6 +1122,12 @@ laco_jogo:
     mov    cx, MAX_NAVES
     call   MOVER_OBSTACULOS
 
+    call   MOVER_TIROS
+    call   MOVER_TIROS_F
+
+    call   ATIRAR_NAVES
+    call   MOVER_TIROS_N
+
     mov    bx, offset jipe_jogo
     call   APAGAR_ARRASTADO
 
@@ -1097,6 +1147,8 @@ ler_teclas:
     je     jogo_dir
     cmp    ah, TECLA_CIMA
     je     jogo_cima
+    cmp    ah, TECLA_ESPACO
+    je     jogo_tiro
     cmp    ah, TECLA_ESC
     jne    ler_teclas
     jmp    menu
@@ -1113,6 +1165,10 @@ jogo_dir:
     add    word ptr [jipe_jogo], PASSO_JIPE
     jmp    ler_teclas
 
+jogo_tiro:
+    call   CRIAR_TIRO
+    jmp    ler_teclas
+
 jogo_cima:
     cmp    pulo_fase, 0
     jne    ler_teclas             ; ja esta pulando
@@ -1121,6 +1177,7 @@ jogo_cima:
 
 ; 4) desenha o jipe na posicao nova
 jogo_desenha:
+    call   TESTAR_TIROS_N
     call   TESTAR_OBSTACULOS
     mov    bx, offset jipe_jogo
     call   DESENHAR_OBJETO
@@ -1203,6 +1260,355 @@ encerra:
     mov    al, 0
     int    21h
 
+    TESTAR_TIROS_N proc
+        mov  bx, offset tiros_n
+        mov  cx, MAX_TIROS_N
+        mov  si, offset jipe_jogo
+
+tn_ficha:
+        cmp  word ptr [bx+10], 0
+        je   tn_proxima
+        call COLIDIU
+        cmp  ax, 1
+        jne  tn_proxima
+        call PERDER_VIDA
+        ret  
+
+tn_proxima:
+        add  bx, TAM_OBST            ; sem push, entao sem pop
+        dec  cx
+        jnz  tn_ficha
+
+        ret  
+    TESTAR_TIROS_N endp
+
+    MOVER_TIROS_N proc
+        mov  bx, offset tiros_n
+        mov  cx, MAX_TIROS_N
+
+mn_ficha:
+        push cx
+        cmp  word ptr [bx+10], 0
+        je   mn_proxima
+        call APAGAR_ARRASTADO
+
+        cmp  word ptr [bx+2], (Y_CHAO-ALT_TIRO-VEL_TIRO_N)*LARGURA
+        jbe  mn_desce
+
+        mov  word ptr [bx+10], 0
+
+        jmp  mn_proxima
+
+mn_desce:
+        add  word ptr [bx+2], VEL_TIRO_N*LARGURA
+
+        cmp  word ptr [bx+2], (Y_MONT_TOPO-ALT_TIRO)*LARGURA
+        jbe  mn_desenha
+        cmp  word ptr [bx+2], Y_MONT_TOPO*LARGURA
+        jae  mn_desenha
+        mov  word ptr [bx+2], Y_MONT_TOPO*LARGURA
+
+mn_desenha:
+        call DESENHAR_OBJETO
+
+mn_proxima:
+        pop  cx
+        add  bx, TAM_OBST
+        dec  cx
+        jnz  mn_ficha 
+        ret  
+
+    MOVER_TIROS_N endp
+
+    ATIRAR_NAVES proc
+        mov  si, offset naves
+        mov  cx, MAX_NAVES
+
+an_nave:
+        push cx
+        cmp  word ptr [si+10], 0
+        je   an_proxima
+        mov  bp, CHANCE_TIRO
+        call SORTEAR
+        cmp  dx, 0
+        jne  an_proxima
+
+        ; procura uma ficha de tiro livre
+        mov  bx, offset tiros_n
+        mov  cx, MAX_TIROS_N
+        call ACHAR_FICHA
+        cmp  cx, 0
+        je   an_proxima
+
+        mov  ax, [si]
+        add  ax, (LARG_NAVE-LARG_TIRO)/2
+        mov  [bx], ax
+        mov  ax, [si+2]
+        add  ax, ALT_NAVE*LARGURA
+        mov  [bx+2], ax
+
+
+        mov  word ptr [bx+4], LARG_TIRO
+        mov  word ptr [bx+6], ALT_TIRO
+        mov  word ptr [bx+8], offset tiro_nave
+        mov  word ptr [bx+10], 1
+
+an_proxima:
+        pop  cx
+        add  si, TAM_OBST
+        dec  cx
+        jnz  an_nave
+
+        ret  
+    ATIRAR_NAVES endp
+
+    TESTAR_TIRO_ROCHA proc
+        mov  si, offset obstaculos
+        mov  cx, MAX_OBST
+
+ttr_obst:
+        cmp  word ptr [si+10], 0
+        je   ttr_proxima
+        cmp  word ptr [si+12], TIPO_ROCHA
+        jne  ttr_proxima
+        call COLIDIU
+        cmp  ax, 1
+        jne  ttr_proxima
+
+        mov  word ptr [bx+10], 0
+
+        cmp  word ptr [si+8], offset rocha1
+        je   ttr_zera
+        cmp  word ptr [si+8], offset rocha4
+        jne  ttr_destroi
+
+        cmp  rocha_ferida, si
+        je   ttr_destroi
+        mov  rocha_ferida, si
+        ret  
+
+ttr_destroi:
+        mov  word ptr [si+10], 0
+        add  score, PONTOS_OBST
+        push bx
+        mov  bx, si
+        call APAGAR_OBJETO
+        call DESENHAR_STATUS
+        pop  bx
+
+ttr_zera:
+        mov  rocha_ferida, 0
+        ret  
+
+ttr_proxima:
+        add  si, TAM_OBST
+        dec  cx
+        jnz  ttr_obst
+
+        ret  
+    TESTAR_TIRO_ROCHA endp
+
+    ACHAR_FICHA proc
+af_procura:
+        cmp word ptr [bx+10], 0
+        je  af_fim
+        add bx, TAM_OBST
+        dec cx
+        jnz af_procura
+af_fim:
+        ret
+    ACHAR_FICHA endp
+
+    TESTAR_TIRO_NAVE proc
+        mov  si, offset naves
+        mov  cx, MAX_NAVES
+
+ttn_nave:
+        cmp  word ptr [si+10], 0
+        je   ttn_proxima
+        call COLIDIU
+        cmp  ax, 1
+        jne  ttn_proxima
+
+        mov  word ptr [bx+10], 0
+        mov  word ptr [si+10], 0
+        add  score, PONTOS_NAVE
+
+        push bx
+        mov  bx, si
+        call APAGAR_OBJETO
+        call DESENHAR_STATUS
+        pop  bx
+        ret  
+
+ttn_proxima:
+        add  si, TAM_OBST
+        dec  cx
+        jnz  ttn_nave
+
+        ret  
+    TESTAR_TIRO_NAVE endp
+
+    COLIDIU proc
+        ; 1) direita de A > esquerda de B?
+        mov  ax, [bx]
+        add  ax, [bx+4]
+        cmp  ax, [si]
+        jbe  colidiu_nao
+
+        ; 2) direita de B > esquerda de A?
+        mov  ax, [si]
+        add  ax, [si+4]
+        cmp  ax, [bx]
+        jbe  colidiu_nao
+
+        ; 3) base de A > topo de B?
+        mov  ax, [bx+6]
+        mov  dx, LARGURA
+        mul  dx                  ; AX = altura * 320
+        add  ax, [bx+2]
+        cmp  ax, [si+2]
+        jbe  colidiu_nao
+
+        ; 4) base de B > topo de A?
+        mov  ax, [si+6]
+        mov  dx, LARGURA
+        mul  dx                  ; AX = altura * 320
+        add  ax, [si+2]
+        cmp  ax, [bx+2]
+        jbe  colidiu_nao
+
+        mov ax, 1
+        ret
+
+colidiu_nao:
+        mov ax, 0
+        ret
+
+    COLIDIU endp
+
+    MOVER_TIROS proc
+        mov  bx, offset tiros
+        mov  cx, MAX_TIROS
+
+mt_ficha:
+        push cx
+        cmp  word ptr [bx+10], 0
+        je   mt_proxima
+
+        call APAGAR_ARRASTADO
+
+        cmp  word ptr [bx+2], (LINHA_TOPO+VEL_TIRO)*LARGURA
+        jae  mt_sobe
+        mov  word ptr [bx+10], 0
+        jmp  mt_proxima
+
+mt_sobe:
+        sub  word ptr [bx+2], VEL_TIRO*LARGURA
+
+        cmp  word ptr [bx+2], Y_MONT_TOPO*LARGURA
+        jae  mt_desenha
+        cmp  word ptr [bx+2], (Y_MONT_TOPO-ALT_TIRO)*LARGURA
+        jb   mt_desenha
+        mov  word ptr [bx+2], (Y_MONT_TOPO-ALT_TIRO)*LARGURA
+
+mt_desenha:
+        call TESTAR_TIRO_NAVE
+        cmp  word ptr [bx+10], 0
+        je   mt_proxima
+        call DESENHAR_OBJETO
+
+mt_proxima:
+        pop  cx
+        add  bx, TAM_OBST
+        dec  cx
+        jnz  mt_ficha
+
+        ret  
+    MOVER_TIROS endp
+
+    CRIAR_TIRO proc
+        mov  bx, offset tiros
+        mov  cx, MAX_TIROS
+
+        call ACHAR_FICHA
+        cmp  cx, 0
+        je   ct_frente
+
+        mov  ax, [jipe_jogo]
+        add  ax, TIRO_X
+        mov  [bx], ax
+
+        mov  ax, [jipe_jogo+2]
+        sub  ax, ALT_TIRO*LARGURA
+        mov  [bx+2], ax
+
+        mov  word ptr [bx+4], LARG_TIRO
+        mov  word ptr [bx+6], ALT_TIRO
+        mov  word ptr [bx+8], offset tiro_cima
+        mov  word ptr [bx+10], 1
+
+ct_frente:
+        mov  bx, offset tiros_f
+        mov  cx, MAX_TIROS
+        call ACHAR_FICHA
+        cmp  cx, 0
+        je   ct_fim
+
+        mov  ax, [jipe_jogo]
+        add  ax, LARG_JIPE
+        mov  [bx], ax
+
+        mov  ax, [jipe_jogo+2]
+        add  ax, TIRO_F_Y*LARGURA
+        mov  [bx+2], ax
+
+        mov  word ptr [bx+4], LARG_TIRO_F
+        mov  word ptr [bx+6], ALT_TIRO_F
+        mov  word ptr [bx+8], offset tiro_frente
+        mov  word ptr [bx+10], 1
+        mov  word ptr [bx+14], 0
+
+ct_fim:
+        ret  
+    CRIAR_TIRO endp
+
+    MOVER_TIROS_F proc
+        mov  bx, offset tiros_f
+        mov  cx, MAX_TIROS
+
+mf_ficha:
+        push cx
+        cmp  word ptr [bx+10], 0
+        je   mf_proxima
+
+        call APAGAR_ARRASTADO
+
+        cmp  word ptr [bx+14], ALCANCE_F
+        jb   mf_anda 
+
+        mov  word ptr [bx+10], 0
+        mov  rocha_ferida, 0
+        jmp  mf_proxima
+
+mf_anda:
+        add  word ptr [bx], VEL_TIRO_F
+        add  word ptr [bx+14], VEL_TIRO_F
+
+        call TESTAR_TIRO_ROCHA
+        cmp  word ptr [bx+10], 0
+        je   mf_proxima
+        call DESENHAR_OBJETO
+
+mf_proxima:
+        pop  cx
+        add  bx, TAM_OBST
+        dec  cx
+        jnz  mf_ficha
+
+        ret  
+    MOVER_TIROS_F endp
+
     GERAR_NAVES proc
         mov  bx, offset naves
         mov  cx, MAX_NAVES
@@ -1269,6 +1675,10 @@ gn_fim:
         mov  bx, offset obstaculos
         mov  cx, MAX_OBST
         call LIMPAR_OBSTACULOS
+
+        mov  bx, offset tiros_n
+        mov  cx, MAX_TIROS_N
+        call   LIMPAR_OBSTACULOS
 
         mov  word ptr [jipe_jogo], X_INICIAL_JIPE
         mov  word ptr [jipe_jogo+2], Y_JIPE*LARGURA
@@ -1413,6 +1823,11 @@ criar_procura:
         ret  
 
 criar_achou:
+        cmp  rocha_ferida, bx
+        jne  criar_preenche
+        mov  rocha_ferida, 0
+
+criar_preenche:
         mov  word ptr [bx+10], 1
         mov  [bx+12], si
         mov  word ptr [bx+14], 0
@@ -2009,6 +2424,8 @@ retraco_entra:
 
         add ax, 13849
         mov seed, ax
+        mov al, ah
+        mov ah, 0
         ret
     RANDOM endp
     end inicio
